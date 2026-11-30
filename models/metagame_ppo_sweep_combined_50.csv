@@ -1,0 +1,16 @@
+checkpoint,timesteps,episodes,win_rate,mean_return,mean_floor,floor_ci_low,floor_ci_high,boss_reach_rate,mean_decisions
+metagame_ppo_sweep_combined_step3000.zip,3000,50,0.0000,-36.900,13.580,12.220,14.900,0.5200,31.46
+metagame_ppo_sweep_combined_step6000.zip,6000,50,0.0000,-30.700,14.560,13.420,15.700,0.6800,33.64
+metagame_ppo_sweep_combined_step9000.zip,9000,50,0.0000,-35.620,14.640,13.720,15.500,0.7400,33.98
+metagame_ppo_sweep_combined_step12000.zip,12000,50,0.0000,-33.680,14.460,13.300,15.540,0.6400,33.80
+metagame_ppo_sweep_combined_step15000.zip,15000,50,0.0000,-33.200,14.360,13.279,15.400,0.7000,33.24
+metagame_ppo_sweep_combined_step18000.zip,18000,50,0.0000,-37.380,14.100,13.120,15.000,0.6400,32.72
+metagame_ppo_sweep_combined_step21000.zip,21000,50,0.0000,-35.660,14.600,13.679,15.440,0.6400,34.38
+metagame_ppo_sweep_combined_step24000.zip,24000,50,0.0000,-34.800,14.640,13.659,15.640,0.6400,34.22
+metagame_ppo_sweep_combined_step27000.zip,27000,50,0.0000,-34.280,14.320,13.240,15.360,0.7400,33.30
+metagame_ppo_sweep_combined_step30000.zip,30000,50,0.0000,-33.720,15.220,14.360,16.080,0.7600,35.64
+metagame_ppo_sweep_combined_step33000.zip,33000,50,0.0000,-33.880,15.060,14.100,16.020,0.7800,35.00
+metagame_ppo_sweep_combined_step36000.zip,36000,50,0.0000,-33.700,14.740,13.700,15.700,0.7000,34.12
+metagame_ppo_sweep_combined_step39000.zip,39000,50,0.0000,-30.000,15.760,14.640,17.120,0.8000,37.06
+metagame_ppo_sweep_combined_step42000.zip,42000,50,0.0000,-33.540,15.240,14.280,16.160,0.8000,35.66
+metagame_ppo_sweep_combined_step45000.zip,45000,50,0.0000,-31.640,15.420,14.300,16.480,0.7600,36.22

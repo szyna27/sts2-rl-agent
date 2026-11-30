@@ -108,16 +108,21 @@ Measure simulation throughput with random actions:
 
 ```bash
 python scripts/benchmark.py
+python scripts/benchmark.py --episodes 400 --n-envs 8  # one worker process per env
 ```
 
-Expected output on a modern CPU:
+Expected output on a modern CPU (single process):
 
 ```
+Environments:   1
 Episodes:       1000
-Total steps:    28101
-Time:           0.78s
-Episodes/sec:   1276
-Steps/sec:      28101
+Total steps:    22051
+Time:           5.00s
+Episodes/sec:   200
+Steps/sec:      4414
+Avg steps/ep:   22.1
+Win rate:       30.0%
+Wins: 300, Losses: 700, Truncated: 0
 ```
 
 ### Play a Full Run in the Terminal
@@ -160,6 +165,37 @@ map, combat, events, rewards, shop, rest sites, treasure, and boss relics.
 
 ```bash
 python -m sts2_env.bridge.agent_runner --verbose
+```
+
+### Train the Combat Curriculum (headless)
+
+The notebook curriculum (Acts `1/4 → 2 → 3`, MaskablePPO, fixed-seed stage
+evaluation) is also available as a script:
+
+```bash
+# Sparse reward: +100 win, -100 death, -1/turn (no damage/block terms).
+python scripts/train_combat.py --reward sparse \
+  --steps-per-stage 300000 --n-envs 8 \
+  --output models/combat_maskable_ppo_ironclad_sparse_full
+```
+
+`--reward dense` reproduces the notebook shaping. Gate outcomes are recorded
+in metadata; by default the script continues through all stages so the
+resulting policy covers every act (`--stop-on-gate` restores the notebook's
+stop-on-miss behavior). Checkpoints are saved after each stage and can be
+resumed with `--continue-from <model stem>`.
+
+`--profile full_run` trains on full-run-like states: sampled relics (starter
+plus 0–4 act-appropriate relics) and partially depleted starting HP. This
+addresses the distribution shift between generated training decks and
+metagame-built runs. Potions are not sampled yet because the combat
+observation does not encode potion identity (planned as a 6-dim observation
+extension). `--acts 1` runs a single Act 1 stage, e.g.:
+
+```bash
+python scripts/train_combat.py --reward sparse --profile full_run --acts 1 \
+  --steps-per-stage 1000000 --n-envs 8 \
+  --output models/combat_maskable_ppo_ironclad_act1_fullrun_sparse
 ```
 
 ### Train the Metagame Model
@@ -215,6 +251,48 @@ python -m sts2_env.bridge.agent_runner \
 The simulator currently runs through its three implemented acts and does not
 model a Heart encounter. Metagame checkpoints include their feature schema and
 training settings; incompatible card/relic catalogs are rejected at load time.
+
+### Train the PPO Metagame Policy (v3)
+
+The v3 metagame policy is a MaskablePPO actor-critic that scores legal
+candidate actions from structured features (action kind, price, card metadata,
+map room type) plus deck summary statistics. It replaces the legacy
+afterstate-value network above; the v2 checkpoints remain usable for paired
+comparisons. See [docs/METAGAME_ADJUSTMENT_PLAN.md](docs/METAGAME_ADJUSTMENT_PLAN.md)
+for the design and reward composition.
+
+```bash
+# Train with the best checkpoint selected by greedy evaluation.
+python scripts/train_metagame_ppo.py \
+  --combat-model models/combat_maskable_ppo_ironclad.zip \
+  --total-steps 30000 --n-envs 8 \
+  --eval-episodes 25 \
+  --output models/metagame_ppo_ironclad \
+  --log-dir models/metagame_ppo_ironclad_logs
+```
+
+The callback keeps the checkpoint with the best greedy mean floor over fixed
+held-out seeds, writes evaluation rows next to the archive
+(`models/metagame_ppo_ironclad.csv`), and stops training after `--patience`
+evaluations without improvement. Reward weights: floor completion 1 / elite 5
+/ boss 50, run win +100, death −50, and potential-based HP shaping with
+κ=5; `--reward-scale` (default 0.02) applies to training rewards only.
+
+```bash
+# Shared-seed comparison: PPO vs legacy v2 checkpoint vs random.
+python scripts/evaluate_metagame_ppo.py \
+  --combat-model models/combat_maskable_ppo_ironclad.zip \
+  --model models/metagame_ppo_ironclad.zip \
+  --legacy-model models/metagame_state_value_best.pt \
+  --random-baseline --episodes 100 \
+  --output models/metagame_eval_ppo_100.csv \
+  --summary-output models/metagame_eval_ppo_summary.csv
+```
+
+This prints a paired floor comparison against the random baseline (wins /
+ties / losses, mean difference, bootstrap 95% CI) in addition to the summary
+table. Bridge integration for v3 PPO checkpoints is a later step; the
+`--metagame-model` bridge flag still loads v2 value-network checkpoints.
 
 
 ## Project Structure
@@ -290,8 +368,13 @@ sts2-rl-agent/
 |   |   |-- action_space.py        # Action encoding + masking
 |   |   +-- reward.py              # Reward shaping
 |   |
-|   |-- metagame.py                # State-value model and destination-state evaluator
-|   |-- metagame_training.py       # Full-run training with frozen combat policy
+|   |-- metagame.py                # v2 state-value model and destination-state evaluator
+|   |-- metagame_training.py       # v2 full-run training with frozen combat policy
+|   |-- metagame_observation.py    # v3 state + candidate feature encoding
+|   |-- metagame_reward.py         # v3 floor/HP/terminal reward composition
+|   |-- metagame_env.py            # v3 Gymnasium run env and policy evaluation
+|   |-- metagame_ppo.py            # v3 candidate-scoring MaskablePPO policy
+|   |-- metagame_ppo_training.py   # v3 eval-based checkpoint callback / early stop
 |   |
 |   +-- bridge/                    # Real-game connection
 |       |-- client.py              # TCP client
@@ -309,7 +392,7 @@ sts2-rl-agent/
 |   |-- RlCardSelector.cs          # Card selection handler
 |   +-- RlCardRewardScreenHandler.cs
 |
-|-- tests/                         # 14 test files, 408 test functions
+|-- tests/                         # 131 test files, 4,956 test functions
 |-- docs/                          # Documentation
 |   |-- GAME_BRIDGE_REFERENCE.md   # Bridge architecture and protocol
 |   |-- AUTOSLAY_BRIDGE.md         # AutoSlay-based bridge design

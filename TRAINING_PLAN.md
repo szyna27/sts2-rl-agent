@@ -134,6 +134,7 @@ efektów zależnych od niskiego zdrowia i trudniejszych decyzji obronnych.
 - [x] Środowisko treningowe może losować akty, a etap `[1, 4]` wybiera losowy
   początek i przełącza akt po każdym resecie.
 - [x] Notebook curriculum, progi przejścia, ewaluacja i wznowienie checkpointu.
+- [x] Wektoryzacja środowiska treningowego (`SubprocVecEnv`, `n_envs`).
 - [x] Telemetria kart zapisywana okresowo do `card_performance.csv` dla
   encounterów i agregatów akt/typ.
 - [ ] Generator profili reliktów, relikty bossów i losowe liczniki.
@@ -161,6 +162,49 @@ zamrożona polityka walki do treningu metagame na Aktach 1–2.
 
 Poprawka parity przy okazji treningu: `AxebotsNormal` generował dwa Axeboty
 naraz; gra startuje z jednym i używa `StockPower` do sekwencyjnych respawnów.
+
+### 2.7 Trening zrównoleglony (wektoryzowane środowisko)
+
+- [x] `make_training_env(..., n_envs=N)` buduje `SubprocVecEnv` z jednym
+  symulatorem walki na proces; `n_envs=1` zachowuje dotychczasową ścieżkę.
+- [x] Każdy worker zapisuje własny `monitor.<rank>.monitor.csv`, a Stable
+  Baselines3 seeduje go przez `seed + rank`, więc epizody są rozłączne i
+  powtarzalne.
+- [x] Trening wielośrodowiskowy działa wyłącznie na procesach, ponieważ silnik
+  walki korzysta z globalnego licznika instancji kart; wiele środowisk w jednym
+  procesie mogłoby wygenerować kolidujące `instance_id`.
+- [x] Notebook domyślnie używa `N_ENVS = 8`, `N_STEPS = 128`, `BATCH_SIZE = 256`
+  i sieci `256 × 256` (rozmiar rollout to `N_STEPS × N_ENVS`). `total_timesteps`
+  nadal liczy kroki łącznie, więc budżety etapów i progi win-rate pozostają bez
+  zmian. Wznowione checkpointy zachowują zapisane `n_steps`, `batch_size`
+  i architekturę sieci.
+- [x] Benchmark: `python scripts/benchmark.py --episodes 200 --n-envs 8`.
+
+Pomiar treningu PPO (4096 kroków na pomiar, CPU 16 wątków, sieć 256 × 256,
+`batch_size=256`, aktywne środowiska w osobnych procesach):
+
+| `n_envs` | CPU | dGPU (RX 6700S) |
+|---:|---:|---:|
+| 1 | 1050 przejść/s | 559 przejść/s |
+| 4 | 2043 przejść/s | 1400 przejść/s |
+| 8 | 2697 przejść/s | 2076 przejść/s |
+
+Wpływ rozmiaru minibatcha przy `n_envs=8`: `batch_size=64` daje 1652
+(CPU) / 1184 (dGPU) przejść/s, `256` odpowiednio 2665 / 2080, a `1024`
+3350 / 2577. Większy batch zmniejsza narzut na krok optymalizatora (mniej,
+większych kroków przy tej samej liczbie przejść przez dane), więc wzrost
+przepustowości wynika głównie z lepszego wykorzystania sprzętu. Dla
+`256 × 256` i tak szybszy pozostaje CPU, ponieważ symulacja jest jednowątkowa,
+a sieć jest zbyt mała, by zajmować GPU przez większość kroku. dGPU warto
+rozważyć dopiero przy znacznie większych sieciach lub większym `n_envs`
+z mocniejszym CPU.
+
+Przy stałym `batch_size` długość rollouty (`n_steps × n_envs`) nie zmienia
+przepustowości: dla 256–4096 przejść pomiar dał ok. 2,7 tys. przejść/s na CPU
+i 2,1 tys. na dGPU. Przy stałej liczbie epok PPO każda próbka jest widziana tyle
+samo razy niezależnie od długości rollouty. Rollout należy dobierać pod
+dynamikę uczenia (częstotliwość aktualizacji i stabilność przewag), a nie pod
+szybkość.
 
 ## 3. Trening Metagame
 

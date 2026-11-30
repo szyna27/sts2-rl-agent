@@ -1,0 +1,6 @@
+checkpoint,timesteps,episodes,win_rate,mean_return,mean_floor,floor_ci_low,floor_ci_high,boss_reach_rate,mean_decisions
+metagame_ppo_sparse_combat_curve_step33000.zip,33000,100,0.0000,-31.540,14.870,14.160,15.600,0.6800,34.38
+metagame_ppo_sweep_kl_ent_step36000.zip,36000,100,0.0000,-30.060,14.790,13.900,15.750,0.6800,34.96
+metagame_ppo_sweep_combined_step39000.zip,39000,100,0.0000,-31.010,14.990,14.180,15.810,0.6600,35.02
+metagame_ppo_sweep_lr1e4_kl_step45000.zip,45000,100,0.0000,-30.930,14.660,13.830,15.500,0.6500,34.04
+metagame_ppo_sparse_combat_curve_step60000.zip,60000,100,0.0000,-32.070,14.750,14.050,15.470,0.6800,34.47

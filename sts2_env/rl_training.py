@@ -9,6 +9,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ CARD_PERFORMANCE_FLUSH_INTERVAL = 25
 
 if TYPE_CHECKING:
     from stable_baselines3.common.callbacks import BaseCallback
+    from stable_baselines3.common.vec_env import VecEnv
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class RewardConfig:
     death: float = -100.0
     per_turn: float = -5.0
     wasted_block: float = -0.5
+    hp_remaining_bonus: float = 0.0
 
     def __post_init__(self) -> None:
         if not all(math.isfinite(value) for value in asdict(self).values()):
@@ -76,11 +79,17 @@ def compute_training_reward(
     wasted_block: int = 0,
     won: bool = False,
     died: bool = False,
+    hp_remaining: int = 0,
 ) -> RewardBreakdown:
     """Calculate reward components from observed combat outcomes."""
-    if min(damage_dealt, damage_received, turns, wasted_block) < 0:
-        raise ValueError("Damage, turn, and block counts must be non-negative")
-    terminal = config.win if won else config.death if died else 0.0
+    if min(damage_dealt, damage_received, turns, wasted_block, hp_remaining) < 0:
+        raise ValueError("Damage, turn, block, and HP counts must be non-negative")
+    if won:
+        terminal = config.win + config.hp_remaining_bonus * hp_remaining
+    elif died:
+        terminal = config.death
+    else:
+        terminal = 0.0
     return RewardBreakdown(
         damage_dealt=config.damage_dealt * damage_dealt,
         damage_received=config.damage_received * damage_received,
@@ -200,6 +209,9 @@ class CombatTrainingEnv(gymnasium.Wrapper):
             wasted_block=wasted_block,
             won=won,
             died=died,
+            hp_remaining=(
+                combat_after.player.current_hp if won else 0
+            ),
         )
         for name, value in asdict(breakdown).items():
             self._episode_reward_components[name] += value
@@ -230,6 +242,52 @@ class CombatTrainingEnv(gymnasium.Wrapper):
         return observation, float(breakdown.total), terminated, truncated, info
 
 
+MONITOR_INFO_KEYWORDS = (
+    "is_success",
+    "training_act",
+    "encounter_id",
+    "encounter_type",
+    "turns",
+    "damage_dealt",
+    "damage_received",
+    "wasted_block",
+    "reward_damage_dealt",
+    "reward_damage_received",
+    "reward_turn_penalty",
+    "reward_wasted_block",
+    "reward_terminal",
+)
+
+
+def _make_single_training_env(
+    encounters: Sequence[EncounterSetup] | None,
+    *,
+    training_act: int | None,
+    training_acts: Sequence[int] | None,
+    character_id: str,
+    reward_config: RewardConfig | None,
+    max_turns: int,
+    monitor_path: str | None,
+    profile: str = "basic",
+) -> gymnasium.Wrapper:
+    """Build one monitored combat training environment."""
+    from stable_baselines3.common.monitor import Monitor
+
+    env = STS2CombatEnv(
+        encounter_pool=list(encounters) if encounters else None,
+        training_act=training_act,
+        training_acts=training_acts,
+        character_id=character_id,
+        max_turns=max_turns,
+        profile=profile,
+    )
+    return Monitor(
+        CombatTrainingEnv(env, reward_config),
+        filename=monitor_path,
+        info_keywords=MONITOR_INFO_KEYWORDS,
+    )
+
+
 def make_training_env(
     encounters: Sequence[EncounterSetup] | None = None,
     *,
@@ -239,51 +297,59 @@ def make_training_env(
     reward_config: RewardConfig | None = None,
     max_turns: int = 200,
     log_dir: str | Path | None = None,
-) -> gymnasium.Wrapper:
-    """Build a training environment for an encounter pool or one/more acts."""
+    n_envs: int = 1,
+    profile: str = "basic",
+) -> gymnasium.Wrapper | VecEnv:
+    """Build a training environment for an encounter pool or one/more acts.
+
+    ``n_envs == 1`` returns a single monitored environment, preserving the
+    original training path.  ``n_envs > 1`` returns a :class:`SubprocVecEnv`
+    with one environment per worker process: the combat engine relies on a
+    process-global card-instance counter, so environments must not share a
+    process.  Each worker is seeded by Stable-Baselines3 with ``seed + rank``,
+    and ``log_dir`` receives one ``monitor.<rank>.monitor.csv`` per worker.
+    """
     if not encounters and training_act is None and training_acts is None:
         raise ValueError("Provide encounters, a training_act, or training_acts")
+    if n_envs < 1:
+        raise ValueError("n_envs must be at least 1")
     try:
-        from stable_baselines3.common.monitor import Monitor
+        from stable_baselines3.common.vec_env import SubprocVecEnv
     except ImportError as exc:
         raise ImportError(
             "RL training requires the optional dependencies; install them with "
             "`uv sync --extra rl --extra notebook`."
         ) from exc
 
-    env = STS2CombatEnv(
-        encounter_pool=list(encounters) if encounters else None,
-        training_act=training_act,
-        training_acts=training_acts,
-        character_id=character_id,
-        max_turns=max_turns,
-    )
+    monitor_paths: list[str | None] = [None] * n_envs
     if log_dir is not None:
         log_path = Path(log_dir)
         log_path.mkdir(parents=True, exist_ok=True)
-        monitor_path = str(log_path / "monitor.csv")
-    else:
-        monitor_path = None
+        if n_envs == 1:
+            monitor_paths = [str(log_path / "monitor.csv")]
+        else:
+            monitor_paths = [
+                str(log_path / f"monitor.{rank}.monitor.csv")
+                for rank in range(n_envs)
+            ]
 
-    return Monitor(
-        CombatTrainingEnv(env, reward_config),
-        filename=monitor_path,
-        info_keywords=(
-            "is_success",
-            "training_act",
-            "encounter_id",
-            "encounter_type",
-            "turns",
-            "damage_dealt",
-            "damage_received",
-            "wasted_block",
-            "reward_damage_dealt",
-            "reward_damage_received",
-            "reward_turn_penalty",
-            "reward_wasted_block",
-            "reward_terminal",
-        ),
-    )
+    env_factories = [
+        partial(
+            _make_single_training_env,
+            encounters,
+            training_act=training_act,
+            training_acts=training_acts,
+            character_id=character_id,
+            reward_config=reward_config,
+            max_turns=max_turns,
+            monitor_path=monitor_paths[rank],
+            profile=profile,
+        )
+        for rank in range(n_envs)
+    ]
+    if n_envs == 1:
+        return env_factories[0]()
+    return SubprocVecEnv(env_fns=env_factories)
 
 
 def create_training_run_dir(log_root: str | Path) -> Path:
@@ -303,6 +369,7 @@ def _evaluate_training_policy(
     max_turns: int,
     training_act: int | None = None,
     training_acts: Sequence[int] | None = None,
+    profile: str = "basic",
 ) -> dict[str, float]:
     """Evaluate a policy on fixed pairs and summarize combat outcomes."""
     if (not encounters and training_act is None and training_acts is None) or not seeds:
@@ -323,6 +390,7 @@ def _evaluate_training_policy(
                 training_acts=training_acts,
                 character_id=character_id,
                 max_turns=max_turns,
+                profile=profile,
             ),
             reward_config,
         )
@@ -341,6 +409,7 @@ def _evaluate_training_policy(
                         training_act=training_act,
                         character_id=character_id,
                         max_turns=max_turns,
+                        profile=profile,
                     ),
                     reward_config,
                 )
@@ -398,6 +467,7 @@ def evaluate_training_policy(
     character_id: str = "Ironclad",
     reward_config: RewardConfig | None = None,
     max_turns: int = 200,
+    profile: str = "basic",
 ) -> dict[str, float]:
     """Evaluate a policy on fixed seeds for an encounter pool or act sequence."""
     return _evaluate_training_policy(
@@ -409,6 +479,7 @@ def evaluate_training_policy(
         max_turns=max_turns,
         training_act=training_act,
         training_acts=training_acts,
+        profile=profile,
     )
 
 
@@ -562,6 +633,7 @@ def make_training_metrics_callback(
     reward_config: RewardConfig | None = None,
     max_turns: int = 200,
     start_timesteps: int = 0,
+    profile: str = "basic",
 ) -> BaseCallback:
     """Persist episode metrics and periodically evaluate the policy."""
     if evaluation_interval <= 0 or start_timesteps < 0:
@@ -686,6 +758,7 @@ def make_training_metrics_callback(
                     max_turns=max_turns,
                     training_act=evaluation_training_act,
                     training_acts=evaluation_training_acts,
+                    profile=profile,
                 )
                 row = {
                     "timesteps": self.num_timesteps,
@@ -795,6 +868,7 @@ def save_training_metadata(
     current_training_act: int | None = None,
     current_training_stage: Sequence[int] | None = None,
     current_act_timesteps: int = 0,
+    extra_metadata: Mapping[str, Any] | None = None,
 ) -> Path:
     """Save reproducibility metadata beside a trained policy."""
     metadata_path = Path(path)
@@ -830,6 +904,8 @@ def save_training_metadata(
     if current_training_stage is not None:
         metadata["current_training_stage"] = list(current_training_stage)
     metadata["current_act_timesteps"] = current_act_timesteps
+    if extra_metadata:
+        metadata.update(dict(extra_metadata))
     metadata_path.write_text(
         json.dumps(
             metadata,

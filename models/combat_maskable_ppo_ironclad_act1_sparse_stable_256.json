@@ -1,0 +1,29 @@
+{
+  "character_id": "Ironclad",
+  "encounters": [],
+  "reward_config": {
+    "damage_dealt": 0.0,
+    "damage_received": 0.0,
+    "win": 100.0,
+    "death": -100.0,
+    "per_turn": -1.0,
+    "wasted_block": 0.0,
+    "hp_remaining_bonus": 0.0
+  },
+  "seed": 20261108,
+  "total_timesteps": 1000448,
+  "training_log_dir": "/home/skwara/studia/mo/projekt/models/combat_maskable_ppo_ironclad_act1_sparse_stable_256_logs",
+  "run_log_dir": "/home/skwara/studia/mo/projekt/models/combat_maskable_ppo_ironclad_act1_sparse_stable_256_logs/session-1796056635324563612",
+  "training_acts": [
+    1
+  ],
+  "training_stages": [
+    [
+      1
+    ]
+  ],
+  "completed_training_acts": [
+    1
+  ],
+  "current_act_timesteps": 0
+}

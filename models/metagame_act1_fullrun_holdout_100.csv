@@ -1,0 +1,4 @@
+checkpoint,timesteps,episodes,win_rate,mean_return,mean_floor,floor_ci_low,floor_ci_high,boss_reach_rate,mean_decisions
+metagame_ppo_act1_fullrun_step33000.zip,33000,100,0.0000,-33.990,14.780,13.980,15.580,0.6900,34.04
+metagame_ppo_act1_fullrun_step36000.zip,36000,100,0.0000,-33.100,14.980,14.140,15.750,0.7400,34.65
+metagame_ppo_act1_fullrun_step60000.zip,60000,100,0.0000,-35.740,14.630,13.850,15.380,0.6500,33.68

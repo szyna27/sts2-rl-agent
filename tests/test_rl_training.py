@@ -10,10 +10,14 @@ from sts2_env.encounters.act1 import (
     setup_fuzzy_wurm_crawler_weak,
     setup_shrinker_beetle_weak,
 )
-from sts2_env.core.constants import ACTION_END_TURN
+from sts2_env.core.constants import (
+    ACTION_END_TURN,
+    ACTION_SPACE_SIZE,
+)
 from sts2_env.core.enums import CombatSide
 from sts2_env.gym_env.action_space import action_to_card_and_target, is_potion_action
 from sts2_env.gym_env.combat_env import STS2CombatEnv
+from sts2_env.gym_env.observation import OBS_SIZE
 from sts2_env.heuristics import CombatTrace, choose_heuristic_action
 from sts2_env.rl_training import (
     CardPerformanceTracker,
@@ -62,6 +66,16 @@ def test_reward_components_apply_hp_terminal_turn_and_block_weights():
 def test_reward_config_rejects_non_finite_coefficients():
     with pytest.raises(ValueError, match="finite"):
         RewardConfig(damage_dealt=float("nan"))
+
+
+def test_reward_config_hp_remaining_bonus_applies_on_win():
+    config = RewardConfig(win=50, death=-100, hp_remaining_bonus=1)
+
+    won = compute_training_reward(config, won=True, hp_remaining=30)
+    lost = compute_training_reward(config, died=True)
+
+    assert won.terminal == 80
+    assert lost.terminal == -100
 
 
 def test_training_env_applies_turn_penalty_and_preserves_action_mask():
@@ -431,6 +445,115 @@ def test_training_env_alternates_acts_within_one_stage():
 def test_training_env_requires_encounters_or_an_act():
     with pytest.raises(ValueError, match="Provide encounters"):
         make_training_env()
+
+
+def test_training_env_rejects_non_positive_n_envs():
+    with pytest.raises(ValueError, match="n_envs"):
+        make_training_env(training_act=1, n_envs=0)
+
+
+def test_vectorized_training_env_batches_observations_and_action_masks(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3.common.vec_env import SubprocVecEnv
+
+    env = make_training_env(training_act=1, n_envs=2, log_dir=tmp_path)
+    try:
+        assert isinstance(env, SubprocVecEnv)
+        assert env.num_envs == 2
+
+        observations = env.reset()
+        assert observations.shape == (2, OBS_SIZE)
+        assert observations.dtype == np.float32
+
+        masks = np.stack(env.env_method("action_masks"))
+        assert masks.shape == (2, ACTION_SPACE_SIZE)
+        assert np.all(masks.sum(axis=1) > 0)
+
+        actions = np.array([np.flatnonzero(mask)[0] for mask in masks])
+        observations, rewards, dones, infos = env.step(actions)
+        assert observations.shape == (2, OBS_SIZE)
+        assert rewards.shape == (2,)
+        assert dones.shape == (2,)
+        assert len(infos) == 2
+    finally:
+        env.close()
+
+    assert sorted(path.name for path in tmp_path.glob("monitor.*.monitor.csv")) == [
+        "monitor.0.monitor.csv",
+        "monitor.1.monitor.csv",
+    ]
+
+
+def test_vectorized_training_env_autoresets_and_reports_episode_metrics():
+    pytest.importorskip("stable_baselines3")
+    env = make_training_env(training_act=1, n_envs=2, max_turns=1)
+    try:
+        env.reset()
+        terminal_infos: list[dict | None] = [None, None]
+        for _ in range(20):
+            actions = np.full(2, ACTION_END_TURN, dtype=np.int64)
+            _, _, dones, infos = env.step(actions)
+            for index, done in enumerate(dones):
+                if done and terminal_infos[index] is None:
+                    terminal_infos[index] = infos[index]
+            if all(info is not None for info in terminal_infos):
+                break
+        else:
+            pytest.fail("Vectorized env did not finish its episodes")
+
+        for info in terminal_infos:
+            assert info is not None
+            assert "episode" in info
+            assert "is_success" in info["episode"]
+            assert "turns" in info["episode"]
+            assert "reward_components" in info
+    finally:
+        env.close()
+
+
+def test_vectorized_training_env_seeding_is_reproducible():
+    pytest.importorskip("stable_baselines3")
+
+    def rollout() -> list[np.ndarray]:
+        env = make_training_env(training_act=1, n_envs=2, max_turns=5)
+        try:
+            env.seed(17)
+            snapshots = [env.reset()]
+            for _ in range(3):
+                masks = np.stack(env.env_method("action_masks"))
+                actions = np.array(
+                    [np.flatnonzero(mask)[-1] for mask in masks], dtype=np.int64
+                )
+                env.step(actions)
+                snapshots.append(np.stack(env.env_method("action_masks")))
+            return snapshots
+        finally:
+            env.close()
+
+    first_run = rollout()
+    second_run = rollout()
+    for first, second in zip(first_run, second_run, strict=True):
+        np.testing.assert_array_equal(first, second)
+
+
+def test_maskable_ppo_learns_on_vectorized_training_env():
+    maskable_ppo = pytest.importorskip("sb3_contrib").MaskablePPO
+    env = make_training_env(training_act=1, n_envs=2, max_turns=5)
+    try:
+        model = maskable_ppo(
+            "MlpPolicy",
+            env,
+            seed=3,
+            n_steps=16,
+            batch_size=16,
+            verbose=0,
+            device="cpu",
+            policy_kwargs={"net_arch": [16, 16]},
+        )
+        model.learn(total_timesteps=32)
+        assert model.num_timesteps == 32
+    finally:
+        env.close()
 
 
 def test_evaluate_training_policy_supports_act_sampling():

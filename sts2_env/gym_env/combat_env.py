@@ -26,6 +26,11 @@ from sts2_env.gym_env.action_space import (
     get_action_mask,
     is_potion_action,
 )
+from sts2_env.gym_env.combat_profiles import (
+    PROFILE_BASIC,
+    PROFILES,
+    sample_full_run_context,
+)
 from sts2_env.gym_env.observation import OBS_SIZE, encode_observation
 from sts2_env.gym_env.reward import compute_reward
 
@@ -60,6 +65,9 @@ class STS2CombatEnv(gymnasium.Env):
         render_mode: str | None = None,
         training_act: int | None = None,
         training_acts: Sequence[int] | None = None,
+        profile: str = PROFILE_BASIC,
+        deck_override: Sequence | None = None,
+        relics_override: Sequence | None = None,
     ):
         super().__init__()
         self.observation_space = spaces.Box(
@@ -81,6 +89,16 @@ class STS2CombatEnv(gymnasium.Env):
         self.training_act = training_act
         self.training_acts = tuple(training_acts or ())
         self.current_training_act: int | None = training_act
+        self.profile = profile
+        if profile not in PROFILES:
+            raise ValueError(f"Unsupported combat profile: {profile}")
+        self.current_relic_count = 0
+        self.current_potion_count = 0
+        self.current_starting_hp = 0
+        self.deck_override = list(deck_override) if deck_override else None
+        self.relics_override = (
+            list(relics_override) if relics_override else None
+        )
         self.current_encounter_id: str | None = None
         self.current_encounter_type: str | None = None
         self.current_deck_cards: tuple[tuple[str, bool], ...] = ()
@@ -115,6 +133,9 @@ class STS2CombatEnv(gymnasium.Env):
 
         rng_seed = int(self.np_random.integers(0, INT_MAX_EXCLUSIVE))
         rng = Rng(rng_seed)
+        combat_seed_offset = 0
+        if options is not None:
+            combat_seed_offset = int(options.get("combat_seed_offset", 0))
 
         selected_training_act = self.training_act
         if self.training_acts:
@@ -171,6 +192,14 @@ class STS2CombatEnv(gymnasium.Env):
                 rng,
             )
 
+        if self.deck_override is not None:
+            from sts2_env.cards.factory import create_card
+
+            deck = [
+                create_card(card.card_id, upgraded=card.upgraded)
+                for card in self.deck_override
+            ]
+
         self.current_encounter_id = getattr(
             encounter_setup, "__name__", type(encounter_setup).__name__
         )
@@ -179,13 +208,44 @@ class STS2CombatEnv(gymnasium.Env):
             (card.card_id.name, card.upgraded) for card in deck
         )
 
+        relics: tuple = ()
+        potions: tuple | None = None
+        starting_hp = self.player_hp
+        gold = 0
+        if self.profile == "full_run" and selected_training_act is not None:
+            context = sample_full_run_context(
+                self.character_id,
+                selected_training_act,
+                encounter_type,
+                rng,
+                self.player_max_hp,
+            )
+            relics = context.relics
+            potions = context.potions
+            starting_hp = context.player_hp
+            gold = 99
+        if self.relics_override is not None:
+            from sts2_env.relics.registry import create_relic_by_name
+
+            relics = tuple(
+                create_relic_by_name(relic) for relic in self.relics_override
+            )
+        self.current_relic_count = len(relics)
+        self.current_potion_count = sum(
+            1 for potion in (potions or ()) if potion is not None
+        )
+        self.current_starting_hp = starting_hp
+
         # Create combat
         self.combat = CombatState(
-            player_hp=self.player_hp,
+            player_hp=starting_hp,
             player_max_hp=self.player_max_hp,
             deck=deck,
-            rng_seed=rng_seed,
+            rng_seed=rng_seed + combat_seed_offset,
             character_id=self.character_id,
+            relics=relics or None,
+            potions=potions,
+            gold=gold,
         )
 
         # Setup encounter
@@ -200,6 +260,9 @@ class STS2CombatEnv(gymnasium.Env):
             "training_act": self.current_training_act,
             "encounter_id": self.current_encounter_id,
             "encounter_type": self.current_encounter_type,
+            "relic_count": self.current_relic_count,
+            "potion_count": self.current_potion_count,
+            "starting_hp": self.current_starting_hp,
         }
         return obs, info
 

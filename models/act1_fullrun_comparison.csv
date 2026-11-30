@@ -1,0 +1,13 @@
+model,encounter_type,n,win_rate,stalls,mean_turns,mean_hp_lost
+models/combat_maskable_ppo_ironclad_act1_sparse_256.zip,weak,100,1.0000,0,3.40,5.2
+models/combat_maskable_ppo_ironclad_act1_sparse_256.zip,normal,100,1.0000,0,4.60,17.9
+models/combat_maskable_ppo_ironclad_act1_sparse_256.zip,elite,100,0.6500,0,5.87,46.8
+models/combat_maskable_ppo_ironclad_act1_sparse_256.zip,boss,100,0.0400,0,6.88,59.7
+models/combat_maskable_ppo_ironclad_sparse_full.zip,weak,100,1.0000,0,3.61,4.9
+models/combat_maskable_ppo_ironclad_sparse_full.zip,normal,100,1.0000,0,5.01,19.9
+models/combat_maskable_ppo_ironclad_sparse_full.zip,elite,100,0.6700,0,5.80,46.7
+models/combat_maskable_ppo_ironclad_sparse_full.zip,boss,100,0.0900,0,7.06,58.9
+models/combat_maskable_ppo_ironclad_act1_fullrun_sparse.zip,weak,100,1.0000,0,3.48,5.8
+models/combat_maskable_ppo_ironclad_act1_fullrun_sparse.zip,normal,100,1.0000,0,4.56,18.0
+models/combat_maskable_ppo_ironclad_act1_fullrun_sparse.zip,elite,100,0.6400,0,5.95,47.5
+models/combat_maskable_ppo_ironclad_act1_fullrun_sparse.zip,boss,100,0.0600,0,6.57,59.4

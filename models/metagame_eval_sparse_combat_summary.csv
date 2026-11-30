@@ -1,0 +1,4 @@
+policy,episodes,win_rate,mean_return,mean_floor,boss_reach_rate,mean_decisions
+models/metagame_ppo_sparse_combat.zip,50,0.0000,-31.240,15.160,0.8000,35.20
+legacy:models/metagame_state_value_best.pt,50,0.0000,-35.620,13.980,0.0000,34.36
+random,50,0.0000,-44.560,10.480,0.2000,24.04
