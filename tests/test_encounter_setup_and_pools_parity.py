@@ -83,6 +83,7 @@ from sts2_env.encounters.act2 import (
 
 # Act 3
 from sts2_env.encounters.act3 import (
+    setup_axebots_normal,
     WEAK_ENCOUNTERS as ACT3_WEAK,
     NORMAL_ENCOUNTERS as ACT3_NORMAL,
     ELITE_ENCOUNTERS as ACT3_ELITE,
@@ -934,6 +935,16 @@ class TestAct3Pools:
 
     def test_all_act3_total(self):
         assert len(ALL_ACT3_ENCOUNTERS) == 3 + 9 + 3 + 3  # 18
+
+    def test_axebots_normal_starts_with_one_axebot(self):
+        # C# AxebotsNormal.GenerateMonsters spawns one Axebot; sequential
+        # replacements come from StockPower, not from the initial encounter.
+        combat = _make_combat(rng_seed=7)
+        setup_axebots_normal(combat, Rng(7))
+
+        assert len(combat.enemies) == 1
+        assert combat.enemies[0].monster_id == "AXEBOT"
+        assert combat.enemies[0].get_power_amount(PowerId.STOCK) == 2
 
     def test_act3_order_matches_original_glory_lists(self):
         # C# Glory.GenerateAllEncounters bosses: AeonglassBoss, QueenBoss,

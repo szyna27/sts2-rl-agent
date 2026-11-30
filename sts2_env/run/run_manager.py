@@ -863,13 +863,22 @@ class RunManager:
                 "prompt": choice.prompt,
                 "selected_count": len(choice.selected_indices),
             })
+        exact_selection = choice.min_choices == choice.max_choices
         for i, option in enumerate(choice.options):
+            selected = i in choice.selected_indices
+            # Exact-count selections only move forward: re-offering an already
+            # selected option lets a value policy toggle it forever and never
+            # reach the confirm step.
+            if selected and exact_selection:
+                continue
+            if not selected and not choice.can_toggle(i):
+                continue
             actions.append({
                 "action": "choose",
                 "index": i,
                 "card_id": option.card.card_id.name,
                 "source_pile": option.source_pile,
-                "selected": i in choice.selected_indices,
+                "selected": selected,
             })
         return actions
 
@@ -976,10 +985,18 @@ class RunManager:
 
     def _actions_card_reward(self) -> list[dict]:
         if self._offered_potion is not None:
-            return [
+            actions = [
                 {"action": "skip_potion", "potion_id": self._offered_potion.potion_id},
-                {"action": "pick_potion", "potion_id": self._offered_potion.potion_id},
             ]
+            player = self._run_state.player
+            if len(player.held_potions()) < player.max_potion_slots:
+                actions.append(
+                    {
+                        "action": "pick_potion",
+                        "potion_id": self._offered_potion.potion_id,
+                    }
+                )
+            return actions
         if self._offered_relic is not None:
             actions = []
             if self._current_reward is None or self._current_reward.skippable:

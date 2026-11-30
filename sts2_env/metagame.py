@@ -20,9 +20,10 @@ from sts2_env.map.acts import ALL_ACTS
 from sts2_env.relics.base import RelicId
 from sts2_env.run.run_manager import RunManager
 
-METAGAME_MODEL_VERSION = 1
+METAGAME_MODEL_VERSION = 2
 METAGAME_KEYS_TO_ACT4 = 3
 METAGAME_CANDIDATE_FEATURES = 64
+METAGAME_MAX_DECISIONS = 2_000
 
 _CARD_IDS = tuple(card_id.name for card_id in CardId)
 _RELIC_IDS = tuple(relic_id.name for relic_id in RelicId)
@@ -49,6 +50,8 @@ _NUMERIC_FEATURES = (
     "act_floor",
     "keys_to_act4",
     "ascension",
+    "deck_upgrade_ratio",
+    "choice_selected_ratio",
 )
 
 
@@ -110,6 +113,9 @@ class MetagameStateEncoder:
             if run_state.current_act_index < len(ALL_ACTS)
             else []
         )
+        choice = run_state.pending_choice
+        deck_size = max(len(player.deck), 1)
+        upgraded = sum(1 for card in player.deck if card.upgraded)
         return self.encode_context(
             {
                 "character_id": player.character_id,
@@ -126,6 +132,12 @@ class MetagameStateEncoder:
                 "boss_ids": boss_ids,
                 "phase": manager.phase,
                 "room_type": manager._current_room_type,
+                "deck_upgrade_ratio": upgraded / deck_size,
+                "choice_selected_ratio": (
+                    len(choice.selected_indices) / max(choice.num_options, 1)
+                    if choice is not None
+                    else 0.0
+                ),
             },
             candidate_action=candidate_action,
         )
@@ -176,6 +188,8 @@ class MetagameStateEncoder:
             _read_int(context, "act_floor") / 20.0,
             _read_int(context, "keys_to_act4") / METAGAME_KEYS_TO_ACT4,
             _read_int(context, "ascension") / 20.0,
+            _read_float(context, "deck_upgrade_ratio"),
+            _read_float(context, "choice_selected_ratio"),
         )
         observation[offset : offset + len(numeric_values)] = np.clip(
             numeric_values, 0.0, 1.0
@@ -473,6 +487,16 @@ def _read_int(context: Mapping[str, Any], name: str) -> int:
         return int(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Metagame field {name!r} must be an integer") from exc
+
+
+def _read_float(context: Mapping[str, Any], name: str) -> float:
+    value = context.get(name, 0.0)
+    if isinstance(value, bool):
+        return float(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Metagame field {name!r} must be a number") from exc
 
 
 def _canonical_id(value: str) -> str:

@@ -20,6 +20,38 @@ rl = [
     "sb3-contrib>=2.6.0",
     "tensorboard>=2.14.0",
 ]
+# CPU-only builds for CI / machines without a supported GPU:
+# `uv sync --extra rl --extra cpu`
+cpu = [
+    "torch>=2.11.0",
+]
+# AMD GPU builds: `uv sync --extra rl --extra rocm`
+rocm = [
+    "torch>=2.11.0",
+    "pytorch-triton-rocm>=3.5.1 ; sys_platform == 'linux'",
+    "triton-rocm>=3.6.0 ; sys_platform == 'linux'",
+]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "rocm" }]]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-rocm", extra = "rocm" },
+]
+pytorch-triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }]
+triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }]
 
 [tool.setuptools.packages.find]
 include = ["sts2_env*"]

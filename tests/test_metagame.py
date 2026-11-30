@@ -12,7 +12,10 @@ from sts2_env.metagame import (
     simulate_candidate_states,
 )
 from sts2_env.metagame_training import (
+    MetagameRewardConfig,
     compute_metagame_reward,
+    evaluate_metagame,
+    make_maskable_ppo_combat_policy,
     train_metagame,
 )
 from sts2_env.run.run_manager import RunManager
@@ -28,7 +31,8 @@ def test_encoder_represents_full_deck_relics_and_run_context():
     assert observation.dtype == np.float32
     assert observation[encoder.card_offsets["strikeironclad"]] == pytest.approx(0.5)
     relic_start = len(encoder.card_ids)
-    boss_start = relic_start + len(encoder.relic_ids) + 8 + 3
+    numeric_count = len(encoder.schema()["numeric_features"])
+    boss_start = relic_start + len(encoder.relic_ids) + numeric_count + 3
     character_start = boss_start + len(encoder.boss_ids)
     assert observation[relic_start + encoder.relic_offsets["burningblood"]] == 1.0
     assert observation[boss_start + encoder.boss_offsets["vantom"]] == 1.0
@@ -43,6 +47,70 @@ def test_encoder_rejects_ids_not_in_the_model_schema():
         encoder.encode_context({"deck": ["UNKNOWN_CARD"]})
 
 
+def test_encoder_represents_pending_choice_selection_progress():
+    manager = RunManager(seed=43)
+    player = manager.run_state.player
+    encoder = MetagameStateEncoder()
+    player.request_deck_choice(
+        prompt="Choose 2 cards to upgrade",
+        cards=player.deck[:3],
+        resolver=lambda _selected: None,
+        allow_skip=False,
+        min_count=2,
+        max_count=2,
+        require_manual_confirmation=True,
+    )
+    before = encoder.encode_manager(manager)
+    selected = next(
+        action
+        for action in manager.get_available_actions()
+        if action["action"] == "choose"
+    )
+    manager.take_action(selected)
+    after = encoder.encode_manager(manager)
+
+    choice_ratio_index = (
+        len(encoder.card_ids)
+        + len(encoder.relic_ids)
+        + len(encoder.schema()["numeric_features"])
+        - 1
+    )
+    assert before[choice_ratio_index] == 0.0
+    assert after[choice_ratio_index] > 0.0
+    assert not np.array_equal(before, after)
+
+
+def test_exact_multi_select_offers_only_forward_actions():
+    manager = RunManager(seed=47)
+    player = manager.run_state.player
+    player.request_deck_choice(
+        prompt="Choose 2 cards to upgrade",
+        cards=player.deck[:3],
+        resolver=lambda _selected: None,
+        allow_skip=False,
+        min_count=2,
+        max_count=2,
+        require_manual_confirmation=True,
+    )
+
+    actions = manager.get_available_actions()
+    assert not any(action["action"] == "confirm_choice" for action in actions)
+    first = next(action for action in actions if action["action"] == "choose")
+    manager.take_action(first)
+
+    actions = manager.get_available_actions()
+    assert not any(
+        action["action"] == "choose" and action["index"] == first["index"]
+        for action in actions
+    )
+    assert not any(action["action"] == "confirm_choice" for action in actions)
+    second = next(action for action in actions if action["action"] == "choose")
+    manager.take_action(second)
+
+    actions = manager.get_available_actions()
+    assert any(action["action"] == "confirm_choice" for action in actions)
+
+
 def test_metagame_reward_shapes_floor_elite_boss_and_terminal_outcomes():
     assert compute_metagame_reward(
         floors_advanced=1,
@@ -54,6 +122,23 @@ def test_metagame_reward_shapes_floor_elite_boss_and_terminal_outcomes():
 
     with pytest.raises(ValueError, match="non-negative"):
         compute_metagame_reward(floors_advanced=-1)
+
+
+def test_reward_config_overrides_default_coefficients():
+    config = MetagameRewardConfig(
+        per_floor=2.0,
+        elite_win=20.0,
+        boss_win=60.0,
+        run_win=120.0,
+        death=-30.0,
+    )
+
+    assert compute_metagame_reward(
+        floors_advanced=3,
+        elite_won=True,
+        config=config,
+    ) == 26.0
+    assert compute_metagame_reward(died=True, config=config) == -30.0
 
 
 def test_candidate_simulation_does_not_mutate_the_live_run():
@@ -188,3 +273,163 @@ def test_checkpoint_round_trip_preserves_schema_and_predictions(tmp_path):
     loaded = MetagameAgent.load(path)
 
     assert loaded.score_states([observation])[0] == pytest.approx(expected)
+
+
+def test_training_periodic_checkpoint_callback_receives_partial_results():
+    checkpoints: list[tuple[int, int, int]] = []
+
+    def on_checkpoint(episode, _model, _encoder, result):
+        checkpoints.append(
+            (episode, len(result.episode_returns), result.updates)
+        )
+
+    train_metagame(
+        episodes=2,
+        combat_policy=lambda _: 0,
+        seed=7,
+        batch_size=2,
+        replay_capacity=16,
+        epsilon_start=1.0,
+        epsilon_end=1.0,
+        epsilon_decay_decisions=1,
+        target_update_interval=2,
+        max_combat_turns=1,
+        hidden_size=8,
+        checkpoint_every=1,
+        checkpoint_callback=on_checkpoint,
+    )
+
+    assert [episode for episode, _, _ in checkpoints] == [1, 2]
+    assert [episodes for _, episodes, _ in checkpoints] == [1, 2]
+    assert checkpoints[-1][2] > 0
+
+
+def test_training_rejects_negative_checkpoint_interval():
+    with pytest.raises(ValueError, match="checkpoint_every"):
+        train_metagame(
+            episodes=1,
+            combat_policy=lambda _: 0,
+            seed=9,
+            max_combat_turns=1,
+            checkpoint_every=-1,
+        )
+
+
+def test_training_ends_a_run_that_exceeds_max_decisions():
+    _model, _encoder, result = train_metagame(
+        episodes=1,
+        combat_policy=lambda _: 0,
+        seed=11,
+        batch_size=2,
+        replay_capacity=8,
+        epsilon_start=1.0,
+        epsilon_end=1.0,
+        epsilon_decay_decisions=1,
+        target_update_interval=2,
+        max_combat_turns=1,
+        max_decisions=1,
+        hidden_size=8,
+    )
+
+    assert result.decision_counts[0] == 1
+    assert result.episode_wins[0] is False
+
+
+def test_evaluation_reports_fixed_seed_metrics():
+    encoder = MetagameStateEncoder()
+    model = StateValueNetwork(encoder.observation_size, hidden_size=8)
+    seeds = (31, 32)
+
+    result = evaluate_metagame(
+        model=model,
+        encoder=encoder,
+        combat_policy=lambda _: 0,
+        seeds=seeds,
+        max_combat_turns=1,
+    )
+
+    assert result.seeds == seeds
+    assert len(result.episode_returns) == 2
+    assert len(result.episode_wins) == 2
+    assert len(result.floors_reached) == 2
+    assert all(count > 0 for count in result.decision_counts)
+    metrics = result.metrics()
+    assert metrics["episodes"] == 2.0
+    assert 0.0 <= metrics["win_rate"] <= 1.0
+    assert 0.0 <= metrics["boss_reach_rate"] <= 1.0
+    assert metrics["mean_decisions"] == pytest.approx(
+        sum(result.decision_counts) / 2
+    )
+
+
+def test_evaluation_requires_at_least_one_seed():
+    encoder = MetagameStateEncoder()
+    model = StateValueNetwork(encoder.observation_size, hidden_size=8)
+
+    with pytest.raises(ValueError, match="seeds"):
+        evaluate_metagame(
+            model=model,
+            encoder=encoder,
+            combat_policy=lambda _: 0,
+            seeds=(),
+        )
+
+
+def test_frozen_combat_policy_rejects_observation_size_mismatch(simple_combat):
+    class _FakeSpace:
+        shape = (3,)
+
+    class _FakeModel:
+        observation_space = _FakeSpace()
+
+        def predict(self, observation, deterministic=True, action_masks=None):
+            return 0, None
+
+    policy = make_maskable_ppo_combat_policy(_FakeModel())
+
+    with pytest.raises(ValueError, match="expects 3 observation features"):
+        policy(simple_combat)
+
+
+def test_combat_step_limit_ends_a_stuck_fight(monkeypatch):
+    import types
+
+    import sts2_env.metagame_training as metagame_training
+
+    class _RunState:
+        def __init__(self):
+            self.player = types.SimpleNamespace(current_hp=80)
+            self.lost = False
+
+        def lose_run(self):
+            self.lost = True
+
+    class _Manager:
+        def __init__(self):
+            self.run_state = _RunState()
+            self.phase = RunManager.PHASE_COMBAT
+
+        def get_combat_state(self):
+            return combat
+
+        def take_action(self, _action):
+            return {"success": True}
+
+    combat = types.SimpleNamespace(
+        is_over=False,
+        turn_count=1,
+        pending_choice=None,
+        player_won=False,
+    )
+    manager = _Manager()
+    monkeypatch.setattr(
+        metagame_training, "get_action_mask", lambda _combat: np.ones(3, dtype=np.int8)
+    )
+    monkeypatch.setattr(
+        metagame_training, "_apply_combat_action", lambda *_args: {"success": True}
+    )
+
+    won = metagame_training._resolve_combat(manager, lambda _combat: 1, 1)
+
+    assert won is False
+    assert manager.run_state.lost

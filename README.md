@@ -68,6 +68,26 @@ pip install -e .
 pip install -e ".[dev]"
 ```
 
+Training uses `uv` and keeps GPU builds opt-in so the same lockfile works on
+CPU-only and AMD machines:
+
+```bash
+# AMD GPU (ROCm 7.2 wheels for torch + triton)
+uv sync --extra dev --extra rl --extra rocm
+
+# CPU-only PyTorch wheels
+uv sync --extra dev --extra rl --extra cpu
+
+# Default PyPI torch (CUDA on Linux, CPU on macOS/Windows)
+uv sync --extra dev --extra rl
+```
+
+Verify the AMD build with:
+
+```bash
+uv run python -c "import torch; print(torch.version.hip, torch.cuda.is_available())"
+```
+
 ### Compare Combat Heuristics
 
 Install the notebook dependency and open [`combat_heuristics.ipynb`](combat_heuristics.ipynb)
@@ -150,15 +170,40 @@ combat policy; the supplied combat policy remains frozen for every training
 run:
 
 ```bash
-uv sync --extra rl
+uv sync --extra rl   # or --extra rocm on AMD, --extra cpu for CPU-only
 python scripts/train_metagame.py \
   --combat-model models/combat_maskable_ppo_ironclad.zip \
   --episodes 1000 \
+  --checkpoint-every 50 \
+  --eval-episodes 20 \
   --output models/metagame_state_value.pt
 ```
 
+`--checkpoint-every` writes an intermediate checkpoint so a long run can be
+resumed after a crash, and `--eval-episodes` runs greedy evaluation on seeds
+disjoint from training (`--eval-seed-offset`, default `100000`). Progress is
+also written to a CSV next to the checkpoint (`models/metagame_state_value.csv`)
+with `train` and `eval` rows.
+
 For an initial baseline, pass `--combat-heuristic attack_first` instead of
-`--combat-model`. To play the real game with both models:
+`--combat-model`. Reward shaping terms are configurable with `--reward-floor`,
+`--reward-elite`, `--reward-boss`, `--reward-win`, and `--reward-death`;
+`--max-decisions` (default 2000) ends pathological runs that never leave a
+choice screen.
+
+Compare a trained selection model against a random baseline on the same seeds:
+
+```bash
+python scripts/evaluate_metagame.py \
+  --combat-model models/combat_maskable_ppo_ironclad.zip \
+  --metagame-model models/metagame_state_value.pt \
+  --random-baseline \
+  --episodes 50 \
+  --output models/metagame_eval.csv
+```
+
+This reports win rate, mean floor, boss-reached rate, mean return, and mean
+decisions per policy. To play the real game with both models:
 
 ```bash
 python -m sts2_env.bridge.agent_runner \

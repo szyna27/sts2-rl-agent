@@ -170,3 +170,61 @@ except Exception:
 **Fix:** The simulator now keeps those three pile-composition slots zeroed as well, so simulator and bridge observations match on that segment without changing observation size.
 
 **Location:** `sts2_env/gym_env/observation.py`, `sts2_env/bridge/state_adapter.py`
+
+### 15. Potion rewards offered with full potion slots
+
+**Status:** Fixed
+
+**Severity:** High (crashed metagame exploration)
+
+**Problem:** `RunManager` listed a `pick_potion` action whenever a potion reward was pending, even when every potion slot was occupied. `take_action` then rejected the "legal" action, which aborted candidate simulation during training and evaluation.
+
+**Fix:** `_actions_card_reward` now only offers `pick_potion` when the player has an empty slot; otherwise the reward can still be skipped.
+
+**Location:** `sts2_env/run/run_manager.py` `_actions_card_reward()`
+
+### 16. Multi-select deck choices could loop forever
+
+**Status:** Fixed
+
+**Severity:** High (hung training runs)
+
+**Problem:** Exact-count selection screens (e.g. Whetstone upgrading two cards) re-offered already-selected options. A value policy that kept choosing the same option could toggle it on and off indefinitely, never reaching the confirm action. The metagame encoder also ignored selection progress, so the network could not distinguish "one card selected" from "none selected".
+
+**Fix:** Exact-count choices now omit already-selected options (forward-only selection) and unselectable options are hidden. The encoder adds `deck_upgrade_ratio` and `choice_selected_ratio` features (schema version 2), and episodes have a `max_decisions` safety limit.
+
+**Location:** `sts2_env/run/run_manager.py` `_actions_run_choice()`, `sts2_env/metagame.py`, `sts2_env/metagame_training.py`
+
+### 17. Axebots normal encounter spawned two Axebots
+
+**Status:** Fixed
+
+**Severity:** High (combat-training difficulty)
+
+**Problem:** `AxebotsNormal` spawned two Axebots at once, while the decompiled encounter starts with a single Axebot and relies on `StockPower` to respawn replacements sequentially. The doubled encounter was much harder than the real game and dragged down Act 3 win rates.
+
+**Fix:** The setup now spawns one Axebot with `StockPower` amount 2, so the sequential respawns match the decompiled behavior. Added an encounter regression test.
+
+**Location:** `sts2_env/encounters/act3.py` `setup_axebots_normal()`, `tests/test_encounter_setup_and_pools_parity.py`
+
+### 18. Frozen combat policy could loop forever in a pending choice
+
+**Status:** Fixed
+
+**Severity:** High (hung metagame training)
+
+**Problem:** In a combat pending choice, `_resolve_combat` only checked `turn_count` against `max_combat_turns`. Toggling a selection does not advance the turn, so a deterministic policy that repeatedly picked the same option could run forever. A full metagame run hung on such a choice.
+
+**Fix:** Added a per-fight step cap (`max_combat_turns * 10`) that ends the run as a loss, an all-zero action-mask guard, and a repeated-selection-state check that forces the confirm action once a selection state repeats.
+
+**Location:** `sts2_env/metagame_training.py` `_resolve_combat()`
+
+### 19. Metagame evaluation used a 32-game gate
+
+**Status:** Fixed
+
+**Problem:** The curriculum gate used only 32 evaluation games, which has roughly a ±9% standard error at a 50% win rate. Stage outcomes near a threshold were driven by noise (Act 2 read 53.1%, 46.9%, and 56.0% across runs).
+
+**Fix:** The notebook now evaluates 100 games per checkpoint. The trained policy's 100-game numbers are the ones reported in `TRAINING_PLAN.md`.
+
+**Location:** `combat_rl_training.ipynb` `PERIODIC_EVALUATION_GAMES`

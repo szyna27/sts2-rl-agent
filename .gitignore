@@ -26,6 +26,7 @@ output/
 *.zip
 *.pt
 *.pth
+models/*_logs/
 tensorboard_logs/
 tb_logs/
 

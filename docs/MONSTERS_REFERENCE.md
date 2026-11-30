@@ -2367,7 +2367,7 @@ Encounters: CorpseSlugsWeak, SeapunkWeak, SludgeSpinnerWeak, ToadpolesWeak, Corp
 - ID: AXEBOTS_NORMAL
 - Act: 3
 - Room Type: Monster
-- Monsters: [Axebot x2, slots: "front", "back"]
+- Monsters: [Axebot x1, slots: "front"] (StockPower respawns replacements)
 
 ### ConstructMenagerieNormal
 - ID: CONSTRUCT_MENAGERIE_NORMAL

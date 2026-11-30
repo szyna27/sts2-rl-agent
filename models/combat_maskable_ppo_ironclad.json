@@ -1,11 +1,6 @@
 {
   "character_id": "Ironclad",
-  "encounters": [
-    "setup_corpse_slugs_weak",
-    "setup_seapunk_weak",
-    "setup_sludge_spinner_weak",
-    "setup_toadpoles_weak"
-  ],
+  "encounters": [],
   "reward_config": {
     "damage_dealt": 1.0,
     "damage_received": -3.0,
@@ -15,5 +10,35 @@
     "wasted_block": -0.5
   },
   "seed": 20261108,
-  "total_timesteps": 200192
+  "total_timesteps": 1101824,
+  "training_log_dir": "models/combat_maskable_ppo_ironclad_logs",
+  "run_log_dir": "models/combat_maskable_ppo_ironclad_logs/session-1795984270385404188",
+  "training_acts": [
+    1,
+    4,
+    2,
+    3
+  ],
+  "training_stages": [
+    [
+      1,
+      4
+    ],
+    [
+      2
+    ],
+    [
+      3
+    ]
+  ],
+  "completed_training_acts": [
+    1,
+    4,
+    2
+  ],
+  "current_training_act": 3,
+  "current_training_stage": [
+    3
+  ],
+  "current_act_timesteps": 700000
 }

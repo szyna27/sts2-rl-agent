@@ -141,6 +141,27 @@ efektów zależnych od niskiego zdrowia i trudniejszych decyzji obronnych.
 - [ ] Uruchomienie właściwego treningu PPO i ocena win-rate'u na seedach
   ewaluacyjnych dla każdego etapu.
 
+### 2.6 Wyniki treningu (2026-11-29)
+
+Trening curriculum wykonano na CPU (benchmark: 868 kroków/s dla 64×64,
+336 kroków/s na ROCm GPU) z 100 grami ewaluacyjnymi na stałych seedach:
+
+| Etap | Win rate | Próg | Status |
+|---|---:|---:|---|
+| Akty 1/4 | 83.0% | 65% | zaliczony |
+| Akt 2 | 57.0% | 55% | zaliczony |
+| Akt 3 | 20.0% | 45% | nieosiągnięty |
+
+Akt 3 pozostał na ~20% po 700k kroków, podniesieniu entropii
+(`ent_coef=0.05`, KL 0.0005 → 0.0039) oraz osobnym teście świeżej sieci
+256×256 (300k kroków, również 20.0%). Pojemność sieci nie jest wąskim
+gardłem; ograniczeniem jest najprawdopodobniej trudność generowanych talii
+Aktu 3 i/lub dobór nagrody. Model przechodzi etapy 1/4 i 2 i nadaje się jako
+zamrożona polityka walki do treningu metagame na Aktach 1–2.
+
+Poprawka parity przy okazji treningu: `AxebotsNormal` generował dwa Axeboty
+naraz; gra startuje z jednym i używa `StockPower` do sekwencyjnych respawnów.
+
 ## 3. Trening Metagame
 
 ### 3.1 Cel i model decyzji
@@ -186,10 +207,15 @@ checkpoint zapisuje schemat cech i metadane treningu.
   zapisem checkpointu i logowaniem postępu.
 - [x] Bridge może użyć modelu metagame do wyborów mapy, kart/nagród, sklepu,
   odpoczynku, eventów, skarbów i reliktów bossów.
-- [ ] Wytrenować i ocenić model metagame z właściwym, wytrenowanym modelem
-  Combat AI zamiast polegać wyłącznie na heurystyce.
-- [ ] Raportować na wspólnych seedach win-rate runów, średnie piętro, odsetek
-  dojścia do bossów, zwroty i porównanie z heurystykami.
+- [x] Wspólne seede ewaluacji, okresowe checkpointy, metryki CSV i porównanie
+  z losowym baseline (`scripts/evaluate_metagame.py`).
+- [x] Wytrenować i ocenić model metagame z wytrenowanym modelem Combat AI.
+  Wyniki: `docs/TRAINING_REPORT.md`. Model 1k epizodów osiąga średnio 14.1
+  piętra (random 10.4); trening 5k epizodów okazał się gorszy (11.2 piętra).
+- [ ] Dodać porównanie metagame z heurystykami i zwiększyć zestaw seedów
+  ewaluacyjnych powyżej 50.
+- [ ] Zwiększyć boss_reach: obecnie 2% (1/50) dla najlepszego checkpointu;
+  wąskim gardłem są walki z bossami Aktu 2/3 (0% z losowymi taliami).
 - [ ] Rozszerzyć pełny run o docelowy endgame, w tym klucze/Heart. Aktualny
   symulator `RunManager` obejmuje trzy akty i nie symuluje walki z Heart;
   Akt 4 używany w curriculum combat jest alternatywną pulą walk, a nie
