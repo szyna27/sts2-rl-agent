@@ -1,0 +1,194 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{DejaVu Serif}[Scale=0.98]
+\usepackage[polish]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\hypersetup{
+  pdftitle={Optymalizacja decyzji w grze Slay the Spire 2 -- raport z projektu},
+  pdfauthor={Wiktor Skwara, Jan Soliński, Kacper Szyndlar},
+  pdfsubject={Metody optymalizacji 2026/27}
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45em}
+\graphicspath{{figures/}{../../plots/}}
+
+\title{\textbf{Optymalizacja decyzji w grze \emph{Slay the Spire 2}}\\[0.2em]
+\large Raport z projektu semestralnego}
+\author{Wiktor Skwara \and Jan Soliński \and Kacper Szyndlar}
+\date{Metody optymalizacji 2026/27 \quad|\quad 1 grudnia 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+\thispagestyle{empty}
+
+\section{Problem i cel}
+
+W grze \emph{Slay the Spire 2} gracz podejmuje decyzje w walce (zagranie karty,
+wybór celu, mikstura, koniec tury) oraz poza nią (mapa, nagrody, relikty, sklep,
+odpoczynek, zdarzenia). Pierwszy poziom jest procesem decyzyjnym Markowa, drugi
+— procesem z dłuższym horyzontem i zmiennym zbiorem akcji. Celem projektu było
+sprawdzenie, czy uczenie ze wzmocnieniem poprawia decyzje względem prostych
+heurystyk i czy model metagry poprawia postęp pełnego runu.
+
+\begin{table}[H]
+\centering
+\caption{Podstawowe elementy problemu.}
+\label{tab:problem}
+\small
+\begin{tabular}{@{}p{0.18\textwidth}p{0.72\textwidth}@{}}
+\toprule
+\textbf{Element} & \textbf{Opis} \\
+\midrule
+Dane & Stan walki: 217 cech. Stan runu: 987 cech. Akcje walki: 115. \\
+Decyzje & Karta, cel, mikstura lub koniec tury; wybór mapy, nagrody, reliktu,
+sklepu, odpoczynku i zdarzenia. \\
+Ograniczenia & Zasady gry, maska legalnych akcji, 200 tur walki, 2\,000 decyzji
+metagry. \\
+Cel & Wysoki win rate, średnie piętro, dotarcie do bossa i wygrany run. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Model i metoda}
+
+Walkę zapisujemy jako MDP:
+\[
+\mathcal{M}=(\mathcal{S},\mathcal{A},P,r,\gamma),
+\]
+gdzie \(\mathcal{M}\) to model MDP, \(\mathcal{S}\subseteq\mathbb{R}^{217}\) to
+przestrzeń stanów,
+\(\mathcal{A}=\{0,\dots,114\}\) to zbiór akcji, \(P(s_{t+1}\mid s_t,a_t)\)
+to funkcja przejścia, \(r(s_t,a_t)\) to nagroda, a \(\gamma=0{,}99\) to
+współczynnik dyskontowania.
+
+Polityka wybiera akcję z prawdopodobieństwem:
+\[
+\pi_\theta(a\mid s)\propto
+\exp f_\theta(s)_a\;\mathbf{1}[M(s)_a=1],
+\]
+gdzie \(\pi_\theta\) to polityka, \(\theta\) — wagi sieci, \(a\) — akcja,
+\(s\) — stan, \(f_\theta(s)_a\) — logit akcji \(a\), \(M(s)_a\) — maska
+legalności (1 dla legalnej, 0 dla nielegalnej), a \(\mathbf{1}[\cdot]\) —
+funkcja wskaźnikowa. Znak \(\propto\) oznacza proporcjonalność; po normalizacji
+po legalnych akcjach otrzymujemy rozkład prawdopodobieństwa.
+
+Optymalizujemy oczekiwany zdyskontowany zwrot:
+\[
+J(\theta)=\mathbb{E}\left[\sum_{t=0}^{H-1}\gamma^t r(s_t,a_t)\right],
+\]
+gdzie \(J(\theta)\) to funkcja celu, \(\mathbb{E}\) — wartość oczekiwana,
+\(H=200\) — horyzont, \(t\) — numer kroku, \(s_t,a_t\) — stan i akcja w kroku
+\(t\), a \(\gamma^t\) — dyskonto nagrody z kroku \(t\).
+
+Politykę uczymy metodą PPO z obcinaniem (MaskablePPO). Rozwiązaniem
+referencyjnym są trzy heurystyki: \texttt{attack\_first},
+\texttt{block\_first} i \texttt{block\_without\_wasting}. Metagrę modelujemy
+jako wybór kandydata o najwyższej wartości:
+\[
+c_t=\arg\max_{c\in\mathcal{C}(z_t)} V_\phi\bigl(f(z_t,c)\bigr),
+\]
+gdzie \(c_t\) to wybrana decyzja, \(\mathcal{C}(z_t)\) — zbiór legalnych
+kandydatów, \(z_t\in\mathbb{R}^{987}\) — stan runu, \(V_\phi\) — sieć wartości,
+\(\phi\) — jej wagi, \(f(z_t,c)\) — stan po deterministycznej symulacji
+kandydata \(c\), a \(\arg\max\) — wybór argumentu o największej wartości.
+Sieć \(V_\phi\) ma architekturę \(987\to256\to256\to1\): 987 cech wejściowych,
+dwie warstwy ukryte po 256 neuronów i jedno wyjście.
+
+Uwaga: \(f_\theta\) to sieć polityki, a \(f(z_t,c)\) to funkcja przejścia
+metagry — to różne funkcje.
+
+Politykę walki trenowano w curriculum aktów 1/4 \(\to\) 2 \(\to\) 3, łącznie
+1\,101\,824 kroków, z ewaluacją na 100 ustalonych seedach. Model metagry
+trenowano z zamrożoną polityką walki; porównano checkpointy po 1\,000 i 5\,000
+epizodach oraz losowy wybór decyzji.
+
+\section{Wyniki}
+
+\begin{table}[H]
+\centering
+\caption{Wyniki curriculum walki (100 ustalonych seedów na etap).}
+\label{tab:stages}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Etap} & \textbf{Win rate} & \textbf{Próg} & \textbf{Status} \\
+\midrule
+Akty 1/4 & 83\% & 65\% & zaliczony \\
+Akt 2 & 57\% & 55\% & zaliczony \\
+Akt 3 & 20\% & 45\% & nieosiągnięty \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Najważniejsze porównania.}
+\label{tab:comparisons}
+\small
+\begin{tabular}{@{}p{0.55\textwidth}p{0.33\textwidth}@{}}
+\toprule
+\textbf{Porównanie} & \textbf{Wynik} \\
+\midrule
+Akt 1: model PPO vs heurystyki & 85\% vs 85\%/84\%/84\% \\
+Akt 3: elitarne walki i bossy & 0\% \\
+Metagra 1k vs losowo & 14{,}08 vs 10{,}40 piętra \\
+Pełne runy: PPO vs najlepsza heurystyka & 13{,}88 vs 13{,}96 piętra \\
+Wygrane pełne runy & 0/50 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{stages.png}
+\caption{Win rate polityki walki na etapach curriculum.}
+\label{fig:stages}
+\end{figure}
+
+Wyniki prowadzą do trzech wniosków. Po pierwsze, PPO nie przewyższa prostych
+heurystyk na Akcie 1 — wynik 85\% jest taki sam jak dla \texttt{attack\_first}.
+Po drugie, w Akcie 3 walki elitarne i bossowie mają 0\% wygranych niezależnie
+od rozmiaru talii. Po trzecie, model metagry poprawia średnie piętro o około
+3{,}7 względem losowego wyboru, ale żaden z 50 pełnych runów nie kończy się
+wygraną.
+
+Analiza wrażliwości nie zmienia tego obrazu: większa sieć 256\(\times\)256
+pozostawiła Akt 3 na poziomie 20\%, podniesienie entropii również nie poprawiło
+wyniku, a trening metagry przez 5\,000 epizodów dał gorszy rezultat niż
+checkpoint 1\,000 epizodów (11{,}24 vs 14{,}08 piętra).
+
+\section{Wnioski i rekomendacje}
+
+\begin{itemize}
+  \item Nie ma podstaw, by zastąpić heurystyki walki modelem PPO; obecnie
+        \texttt{attack\_first} jest równie dobry, a prostszy w interpretacji.
+  \item Model metagry 1k warto wykorzystać jako wsparcie wyboru decyzji, ale
+        nie jako autonomiczny system — poprawia postęp, nie wygrywa runów.
+  \item Głównym wąskim gardłem są elity i bossowie Aktu 3. Dalsze prace
+        powinny skupić się na tych walkach, reprezentacji reliktów i mikstur
+        oraz na nagrodzie terminalnej.
+  \item Należy zwiększyć liczbę seedów ewaluacyjnych, dodać wczesne zatrzymywanie
+        metagry i przeprowadzić walidację w rzeczywistej grze.
+\end{itemize}
+
+\textbf{Ograniczenia.} Wyniki dotyczą symulatora, postaci Ironclad, ascension 0
+i trzech aktów. Trening walki nie obejmuje reliktów ani mikstur, więc pełny run
+ma inny rozkład stanów. Próby 50 runów i 23 walki elitarne są małe, a checkpointy
+nie zostały sprawdzone w rzeczywistej grze.
+
+\vspace{0.3cm}
+\noindent\small
+\textbf{Dane i kod:} \texttt{models/*.csv}, \texttt{docs/TRAINING\_REPORT.md},
+commit \texttt{1b9ec35}. Pełny raport zawiera model matematyczny, implementację
+i szczegółową analizę.
+
+\end{document}
