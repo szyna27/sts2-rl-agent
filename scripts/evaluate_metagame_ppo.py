@@ -90,6 +90,19 @@ def main() -> None:
         choices=("attack_first", "block_first", "block_without_wasting"),
         help="Use a fixed combat heuristic instead of a trained combat model.",
     )
+    combat.add_argument(
+        "--combat-beam-search",
+        action="store_true",
+        help="Use 1-turn Beam Search to resolve combat encounters.",
+    )
+    parser.add_argument("--beam-width", type=int, default=4)
+    parser.add_argument("--beam-max-depth", type=int, default=8)
+    parser.add_argument("--beam-max-expansions", type=int, default=60)
+    parser.add_argument(
+        "--beam-use-potions",
+        action="store_true",
+        help="Allow Beam Search to consider potion actions during combat.",
+    )
     parser.add_argument(
         "--combat-device",
         default="cpu",
@@ -150,6 +163,11 @@ def main() -> None:
     spec = CombatPolicySpec(
         model_path=args.combat_model,
         heuristic=args.combat_heuristic,
+        beam_search=args.combat_beam_search,
+        beam_width=args.beam_width,
+        beam_max_depth=args.beam_max_depth,
+        beam_max_expansions=args.beam_max_expansions,
+        beam_use_potions=args.beam_use_potions,
         device=args.combat_device,
     )
     combat_policy = build_combat_policy(spec)

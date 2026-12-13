@@ -49,17 +49,40 @@ MONITOR_INFO_KEYWORDS = (
 
 @dataclass(frozen=True)
 class CombatPolicySpec:
-    """How to build the frozen combat policy (model archive or heuristic)."""
+    """How to build the frozen combat policy (model archive, heuristic, or Beam Search)."""
 
     model_path: str | None = None
     heuristic: HeuristicName | None = None
+    beam_search: bool = False
+    beam_width: int = 4
+    beam_max_depth: int = 8
+    beam_max_expansions: int = 60
+    beam_use_potions: bool = False
     device: str = "cpu"
 
     def __post_init__(self) -> None:
-        if (self.model_path is None) == (self.heuristic is None):
-            raise ValueError(
-                "Provide exactly one of model_path or heuristic"
+        selected = sum(
+            (
+                self.model_path is not None,
+                self.heuristic is not None,
+                self.beam_search,
             )
+        )
+        if selected != 1:
+            raise ValueError(
+                "Provide exactly one of model_path, heuristic, or beam_search=True"
+            )
+
+    def describe(self) -> str:
+        if self.model_path is not None:
+            return self.model_path
+        if self.heuristic is not None:
+            return f"heuristic:{self.heuristic}"
+        potions_tag = "potions1" if self.beam_use_potions else "potions0"
+        return (
+            f"beam_search:w{self.beam_width}_d{self.beam_max_depth}"
+            f"_e{self.beam_max_expansions}_{potions_tag}"
+        )
 
 
 def build_combat_policy(spec: CombatPolicySpec):
@@ -74,6 +97,20 @@ def build_combat_policy(spec: CombatPolicySpec):
             ) from exc
         model = MaskablePPO.load(spec.model_path, device=spec.device)
         return make_maskable_ppo_combat_policy(model)
+    if spec.beam_search:
+        from sts2_env.combat_search import (
+            SearchConfig,
+            make_beam_search_combat_policy,
+        )
+
+        return make_beam_search_combat_policy(
+            SearchConfig(
+                beam_width=spec.beam_width,
+                max_depth=spec.beam_max_depth,
+                max_node_expansions=spec.beam_max_expansions,
+                use_potions=spec.beam_use_potions,
+            )
+        )
     if spec.heuristic is None:  # pragma: no cover - guarded by __post_init__
         raise ValueError("CombatPolicySpec has no heuristic")
     return make_heuristic_combat_policy(spec.heuristic)

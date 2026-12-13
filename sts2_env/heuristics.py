@@ -221,7 +221,10 @@ def choose_heuristic_action(
     state: current hand, energy legality, block, and visible enemy intents.
     """
     if combat.pending_choice is not None:
-        return 0
+        if len(action_mask) > 0 and action_mask[0]:
+            return 0
+        legal = np.flatnonzero(action_mask)
+        return int(legal[0]) if len(legal) > 0 else 0
 
     actions = _card_actions(combat, action_mask)
     if not actions:

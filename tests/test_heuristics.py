@@ -98,3 +98,17 @@ def test_other_characters_use_their_starter_decks():
     assert env.combat is not None
     assert env.combat.character_id == "Silent"
     assert len(env.combat.draw_pile) + len(env.combat.hand) == 12
+
+
+def test_heuristics_select_legal_option_when_pending_choice_requires_selection():
+    env = STS2CombatEnv(encounter_pool=[setup_shrinker_beetle_weak])
+    env.reset(seed=7)
+    assert env.combat is not None
+    env.combat.pending_choice = object()  # type: ignore[assignment]
+    mask = np.zeros(10, dtype=np.int8)
+    mask[3] = 1
+    mask[5] = 1
+    for heuristic in ("attack_first", "block_first", "block_without_wasting"):
+        action = choose_heuristic_action(env.combat, mask, heuristic)
+        assert action == 3
+        assert mask[action] == 1

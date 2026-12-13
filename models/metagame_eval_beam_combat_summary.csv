@@ -1,0 +1,3 @@
+policy,episodes,win_rate,mean_return,mean_floor,boss_reach_rate,mean_decisions
+models/metagame_ppo_beam_combat.zip,50,0.0200,-5.822,19.560,0.9200,46.78
+random,50,0.0000,-33.140,13.600,0.5600,32.66
